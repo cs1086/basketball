@@ -39,24 +39,30 @@ function circle(c, x, y, r, color) {
 }
 
 // Wide, slanted sports lettering, sized by its actual font metrics.
-function tag(c, text, x, z, width, height, color, outline = null, stroke = 4) {
+function tag(c, text, x, z, width, height, color, outline = null, stroke = 0) {
   c.save()
-  c.font = '1000 100px "Arial Black", "Helvetica Neue", Arial, sans-serif'
+  const cjk = /[一-鿿]/.test(text)
+  c.font = cjk
+    ? '900 100px "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif'
+    : '1000 100px "Arial Black", "Helvetica Neue", Arial, sans-serif'
+  if (cjk) c.letterSpacing = '6px'
   c.textAlign = 'center'
   c.textBaseline = 'middle'
   c.translate(x, z)
-  c.transform(1, 0, -.21, 1, 0, 0)
-  c.scale(width / c.measureText(text).width, height / 74)
+  c.transform(1, 0, cjk ? -.12 : -.21, 1, 0, 0)
+  c.scale(width / c.measureText(text).width, height / (cjk ? 95 : 74))
   c.lineJoin = 'round'
   if (outline) {
     c.strokeStyle = outline
     c.lineWidth = stroke + 8
     c.strokeText(text, 0, 0)
   }
-  c.strokeStyle = color
   c.fillStyle = color
-  c.lineWidth = stroke
-  c.strokeText(text, 0, 0)
+  if (stroke) {
+    c.strokeStyle = color
+    c.lineWidth = stroke
+    c.strokeText(text, 0, 0)
+  }
   c.fillText(text, 0, 0)
   c.restore()
 }
@@ -151,8 +157,7 @@ function pavement(c, w, h) {
   c.stroke()
   // Court identity remains muted under the players.
   c.globalAlpha = .42
-  tag(c,'RIM',-1.86,10.35,2.35,1.16,'#6dd6cf',ink)
-  tag(c,'RUSH',1.29,10.35,3.63,1.16,'#6dd6cf',ink)
+  tag(c,'貓哥籃球',0,10.31,4.65,1.39,'#6dd6cf',ink)
   polygon(c, '#66ccc2', [-3.5,11.23, 3,11.06, 1.4,11.35])
   c.restore()
   c.strokeStyle = cream
@@ -163,7 +168,7 @@ function pavement(c, w, h) {
     c.save()
     c.translate(side * 8.04,6.75)
     c.rotate(side * Math.PI/2)
-    tag(c,'RIM RUSH',0,0,2.4,.36,cream)
+    tag(c,'貓哥籃球',0,0,2.3,.43,cream)
     for(let j=0;j<7;j++) {
       for(const dir of [-1,1]) {
         const x = dir * (1.75+j*.24)
@@ -216,14 +221,14 @@ function mural(c, w, h) {
     c.strokeRect(0,y,w,34)
     for(let x=y%68; x<w; x+=95) c.strokeRect(x,y,95,34)
   }
-  for(const [x, word, color] of [[.24,'RIM',cream],[.76,'RUSH!',gold]]) {
+  for(const [x, word, color] of [[.24,'貓哥',cream],[.76,'籃球',gold]]) {
     c.save()
-    c.translate(w*x,h*.53)
+    c.translate(w*x,h*.47)
     c.rotate(-.075)
-    tag(c,word,-12,12,w*.225,h*.56,'#ec4c32',ink,11)
-    tag(c,word,0,0,w*.225,h*.56,color,ink,5)
-    polygon(c, ink, [-w*.15,h*.28,w*.126,h*.36,-w*.1,h*.5])
-    polygon(c, cream, [-w*.15,h*.28,w*.11,h*.35,-w*.1,h*.39])
+    tag(c,word,-6,7,w*.108,h*.61,'#ec4c32',ink,3)
+    tag(c,word,0,0,w*.108,h*.61,color,ink)
+    polygon(c, ink, [-w*.076,h*.31,w*.069,h*.39,-w*.05,h*.5])
+    polygon(c, cream, [-w*.076,h*.31,w*.062,h*.38,-w*.05,h*.42])
     c.restore()
   }
 }
@@ -393,7 +398,7 @@ function basket(scene, {box,rod}) {
     c.strokeRect(171,143,170,130)
     c.fillStyle=tangerine
     c.fillRect(0,h-20,w,20)
-    tag(c,'RIM RUSH',w/2,64,154,29,ink)
+    tag(c,'貓哥籃球',w/2,64,245,53,ink)
     for(const x of [29,w-29]) for(const y of [28,h-38]) circle(c,x,y,5,'#6189a0')
   })
   panel(scene,1.92,1.17,0,3.49,1.14,paint)

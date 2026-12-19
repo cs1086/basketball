@@ -20,9 +20,9 @@ b,i,em,strong{font-style:normal;font-weight:inherit}
 #menu:before{content:'';position:absolute;inset:0;z-index:-2;background:radial-gradient(#b98d55 1.1px,transparent 1.2px) 0 0/6px 6px;mask-image:linear-gradient(122deg,#0004,transparent 14%),linear-gradient(30deg,#0004,transparent 15%);pointer-events:none}
 header,footer{position:absolute;left:var(--pad);right:var(--pad);display:flex;align-items:center;justify-content:space-between}
 header{top:4.4dvh;z-index:1;pointer-events:none}
-.brand{display:flex;align-items:center;gap:.16em;font:900 calc(2.85 * var(--u))/1 Barlow;letter-spacing:-.043em;transform:skewX(-10deg) scaleX(1.13);transform-origin:left;-webkit-text-stroke:.018em}
+.brand{display:flex;align-items:center;gap:.18em;font:900 calc(2.7 * var(--u))/1.18 var(--cn);letter-spacing:-.035em;transform:skewX(-10deg);transform-origin:left;white-space:nowrap}
 .brand img{width:1.6em}
-.brand i{margin-left:.035em;color:var(--sun);paint-order:stroke;-webkit-text-stroke:.102em var(--ink);text-shadow:.04em .07em var(--ink)}
+.brand i{margin-left:.09em;color:var(--sun);paint-order:stroke;-webkit-text-stroke:.085em var(--ink);text-shadow:.035em .055em var(--ink)}
 nav{display:flex;gap:calc(var(--u) * 1.1);pointer-events:auto;transform:skewX(-8deg)}
 nav button,.square{height:clamp(38px,3.25vw,60px);padding:0 .96em;box-shadow:3px 3px var(--ink);border:clamp(2px,.18vw,4px) solid var(--ink);font-size:clamp(14px,1.14vw,22px);background:var(--paper)}
 nav button>*,.square>*{transform:skewX(8deg)}
@@ -167,8 +167,6 @@ th,td{border-bottom:1px solid #d6ccb8;padding:.45em 0}
 th,kbd{background:var(--ink);color:#fff}
 kbd{font:800 .93em/1.65 system-ui;display:inline-block;padding:0 .5em;min-width:2em;border-radius:3px;box-shadow:0 2px #777}
 #toast{pointer-events:none;position:fixed;left:50%;bottom:9dvh;transform:translateX(-50%);color:#fff;background:var(--ink);padding:.8em 1.6em;box-shadow:3px 3px var(--sun);white-space:nowrap;z-index:110;font-size:clamp(12px,1vw,19px)}
-.brand{letter-spacing:-.028em;-webkit-text-stroke:0}
-.brand i{margin-left:.052em;-webkit-text-stroke:.08em var(--ink)}
 h1,h2{letter-spacing:.015em;-webkit-text-stroke:0}
 .cta{-webkit-text-stroke:0}
 main{padding-left:6.8vw}
@@ -212,7 +210,8 @@ main{padding-left:6.8vw}
   #artwork img{height:54dvh;width:max(100%,96dvh);right:0;object-fit:cover;object-position:76% top}
   #artwork:after{background:linear-gradient(to bottom,transparent 33dvh,#fff6e805 36dvh,#fff6e8 53dvh),linear-gradient(140deg,#fff6e895,transparent 35%)}
   header{top:max(3dvh,env(safe-area-inset-top))}
-  .brand{font-size:clamp(24px,5vw,36px);filter:drop-shadow(0 0 4px #fff8e6)}
+  .brand{font-size:clamp(24px,5vw,36px);filter:drop-shadow(0 0 1px #fff8e6) drop-shadow(0 0 4px #fff8e6)}
+  .brand span{paint-order:stroke;-webkit-text-stroke:.12em var(--paper)}
   nav{gap:10px}
   nav button{font-size:14px;padding:0;width:36px;height:36px}
   .help span{display:none}
@@ -250,7 +249,6 @@ main{padding-left:6.8vw}
   #artwork:after{background:linear-gradient(to bottom,transparent 33dvh,#fff6e8 48dvh)}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
-.brand{letter-spacing:.015em}
 .autograph strong{letter-spacing:.01em;-webkit-text-stroke:0}
 dialog #toast{bottom:3dvh}
 @media(min-aspect-ratio: 3/2) and (max-width:1000px) {
