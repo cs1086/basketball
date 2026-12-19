@@ -68,7 +68,7 @@ function checkBall(s, team) {
 export function createGame({ characters = [0, 1], bot = false, bots, seed } = {}) {
   if (characters.length !== 2 && characters.length !== 6) throw new RangeError('Expected a 1v1 or 3v3 lineup')
   const s = {
-    t: 0, phase: 'countdown', timer: 3, scores: [0, 0], winner: -1, event: null,
+    t: 0, elapsed: 0, phase: 'countdown', timer: 3, scores: [0, 0], winner: -1, event: null,
     seed: (seed ?? Math.random() * 4294967296) >>> 0,
     bots: characters.map((_, i) => Boolean(bots?.[i] ?? (bot && i !== 0))),
     stats: characters.map(() => ({points:0, assists:0, rebounds:0, steals:0, blocks:0})),
@@ -124,7 +124,7 @@ function attemptSteal(s, i) {
 
 // Directional passes prefer the teammate in the input cone. A neutral pass
 // prioritizes a call, then the receiver with the most space.
-function receiver(s, i, input) {
+export function receiver(s, i, input) {
   const p = s.players[i]
   let best = -Infinity
   let index = -1
@@ -546,6 +546,7 @@ function tick(s, inputs, dt) {
     }
     return
   }
+  s.elapsed += dt
   const controls = s.players.map((_, i) => s.bots[i] ? botInput(s, i, dt) : inputs[i] ?? {})
   for (let i = 0; i < s.players.length; i++) control(s, i, controls[i], dt)
   movePlayers(s, dt)

@@ -1,541 +1,412 @@
 import * as T from 'three'
+import { buildAthlete, buildBall, materials, radius } from './athletes.js?v=arena2'
 
-const ink = 0x121329, black = 0x0a0a1c, white = 0xfffbeb
-const teams = [0xffca15, 0x18d9ff], shade = [0xe5770e, 0x057cb8]
-const styles = [
-  { skin: 0xffb477, hair: ink, height: 1, width: 1, number: '07' },
-  { skin: 0xc66a3d, hair: 0xf92876, height: 1.015, width: .91, number: '23' },
-  { skin: 0x9c4e30, hair: black, height: 1.1, width: 1.13, number: '34' },
-]
-const v = (x, y, z) => new T.Vector3(x, y, z)
-const up = v(0, 1, 0)
-const { sin, cos, PI, max, min } = Math
-const clamp = x => Math.min(1, Math.max(0, x))
-const ease = x => (x = clamp(x), x * x * (3 - 2 * x))
+const { sin, cos, PI, min, max, abs, sqrt, atan2, exp } = Math
+const vec=(x,y,z)=>new T.Vector3(x,y,z)
+const down=vec(0,-1,0)
+const clamp=(x,lo=0,hi=1)=>min(hi,max(lo,x))
+const mix=(a,b,t)=>a+(b-a)*t
+const smooth=x=>{const u=clamp(x); return u*u*(3-2*u)}
+const turn=x=>atan2(sin(x),cos(x))
+const damp=(from,to,speed,dt)=>mix(from,to,1-exp(-speed*dt))
 
-// Bake all details, including the ink silhouette, into one indexed mesh
-// per moving bone. Six players share a single toon ramp and material.
-function part(parent, material) {
-  const positions = [], normals = [], colors = [], indices = []
-  function add(g, color, at, size, rotation, line = 0) {
-    const q = rotation?.isQuaternion ? rotation
-      : new T.Quaternion().setFromEuler(new T.Euler(...(rotation || [])))
-    g.applyMatrix4(new T.Matrix4().compose(v(...at), q, v(...size)))
-    const c = new T.Color(color), base = positions.length / 3
-    const p = g.attributes.position.array, n = g.attributes.normal.array
-    const count = p.length / 3
-    for (let i = 0; i < p.length; i += 3) {
-      positions.push(p[i], p[i+1], p[i+2])
-      normals.push(n[i], n[i+1], n[i+2])
-      colors.push(c.r, c.g, c.b)
-    }
-    for (const index of g.index.array) indices.push(index + base)
-    if (line) {
-      for (let i = 0; i < p.length; i += 3) {
-        positions.push(p[i]+n[i]*line, p[i+1]+n[i+1]*line, p[i+2]+n[i+2]*line)
-        normals.push(-n[i], -n[i+1], -n[i+2])
-        colors.push(.002, .002, .009)
-      }
-      const idx = g.index.array
-      for (let i = idx.length-1; i >= 0; i--) indices.push(idx[i]+base+count)
-    }
-  }
-  function oval(color, at, size, rotation, line = 0, sides = 10) {
-    add(new T.SphereGeometry(1, sides, Math.ceil(sides*.65)), color, at, size, rotation, line)
-  }
-  function tube(color, a, b, start, end = start, depth = 1, line = 0, sides = 12) {
-    const delta = v(...b).sub(v(...a)), middle = v(...a).addScaledVector(delta,.5)
-    const length = delta.length()
-    const q = new T.Quaternion().setFromUnitVectors(up, delta.normalize())
-    add(new T.CylinderGeometry(end,start,1,sides), color, middle.toArray(), [1,length,depth], q, line)
-  }
-  const band = (c, y1, y2, r1, r2, d = 1, line = 0, sides = 14) =>
-    tube(c, [0,y1,0], [0,y2,0], r1, r2, d, line, sides)
-  const box = (c, at, size, rotation) => add(new T.BoxGeometry(), c, at, size, rotation)
-  function finish() {
-    const geo = new T.BufferGeometry()
-    geo.setIndex(indices)
-    geo.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
-    geo.setAttribute('normal', new T.Float32BufferAttribute(normals, 3))
-    geo.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
-    const mesh = new T.Mesh(geo, material)
-    mesh.castShadow = true
-    parent.add(mesh)
-    return mesh
-  }
-  return { add, oval, box, tube, band, finish }
+// A two-link chain with an explicit knee or elbow bending plane. Keep the
+// end effector on the ball or court, with a little reach for the shoulder.
+const axis=vec(), joint=vec(), segment=vec()
+function aim(bone,start,end,length) {
+  segment.subVectors(end,start)
+  bone.position.copy(start)
+  bone.scale.y=segment.length()/length
+  bone.quaternion.setFromUnitVectors(down,segment.normalize())
 }
-
-function jersey(root, mat, id, team) {
-  const p = part(root, mat)
-  const { skin, width: w, number } = styles[id]
-  const main = teams[team]
-  p.band(ink,-.06,.09,.213,.219,.74,.01)
-  p.band(main,.015,.46,.241,.256,.708,.008,24)
-  p.band(main,.46,.555,.256,.249,.707,.007,24)
-  p.oval(ink,[0,.54,0],[.266,.082,.172])
-  p.band(skin,.565,.748,.117,.098)
-  p.band(ink,.58,.613,.144,.133,.91)
-  p.band(white,.575,.591,.151,.143,.91)
-  p.band(ink,.02,.058,.247,.248,.717)
-  p.band(white,.07,.088,.247,.247,.717)
-  for (const s of [-1,1]) {
-    p.oval(shade[team],[s*.215,.27,0],[.047,.272,.096])
-    p.box(ink,[s*.247,.26,0],[.027,.402,.065],[0,0,-s*.03])
-    p.oval(main,[s*.176,.541,0],[.085,.063,.133])
-    p.tube(ink,[0,.479,s*.187],[.138,.528,s*.15],.011)
-    p.tube(ink,[0,.479,s*.187],[-.138,.528,s*.15],.011)
-    numeral(p,number,s)
-  }
-  const mesh = p.finish()
-  mesh.scale.x = w
-  return mesh
-}
-
-// Bold jersey digits formed by small curved strips following the torso.
-function numeral(p, number, face) {
-  const strokes = {
-    0:[[0,0],[0,2],[1,2],[1,0],[0,0]], 7:[[0,2],[1,2],[.23,0]],
-    2:[[0,2],[1,2],[1,1],[0,1],[0,0],[1,0]],
-    3:[[0,2],[1,2],[1,1],[.17,1],[1,1],[1,0],[0,0]],
-    4:[[0,2],[0,1],[1,1],[1,2],[1,0]],
-  }
-  for(let i = 0; i < 2; i++) {
-    const pts = strokes[number[i]].map(([u,w]) => {
-      const x = (.089*u + i*.136 - .1125 + (w-1)*.008)*face
-      return [x, .169 + w*.114, face*(.183 - x*x*1.36)]
-    })
-    for(let j = 1; j < pts.length; j++) p.tube(ink,pts[j-1],pts[j],.022)
-    for(const at of pts) p.oval(ink,at,[.022,.022,.022],null,0,6)
-  }
-}
-
-function face(body, mat, id, team) {
-  const p = part(body,mat)
-  const { skin, hair, width } = styles[id]
-  const main = teams[team], nova = id === 1
-  const band = id === 0 ? teams[0] : main
-  p.oval(skin,[0,0,0],[.234,.247,.217],null,.011,18)
-  p.oval(hair,[0,.045,-.071],[.25,.239,.216],null,.008,14)
-  p.oval(skin,[0,-.067,.207],[.032,.029,.028])
-  p.oval(black,[0,-.116,.191],[.047,.008,.009],[0,0,.08])
-  for (const s of [-1,1]) {
-    p.oval(skin,[s*.222,-.026,.004],[.046,.061,.039],null,.006)
-    if(nova) p.add(new T.TorusGeometry(.03,.009,4,12),0xffdc42,[s*.249,-.084,.029],[1,1,1])
-    else p.oval(white,[s*.243,-.063,.029],[.017,.017,.016])
-    p.oval(white,[s*.091,-.024,.198],[.056,.035,.015],[0,s*.4,s*.16])
-    p.oval(black,[s*.081,-.021,.211],[.023,.035,.013],[0,s*.4,0])
-    p.oval(white,[s*.089,-.01,.225],[.007,.007,.005])
-    p.oval(black,[s*.095,.019,.203],[.071,.016,.013],[0,s*.4,s*.30])
-    if (nova) p.tube(ink,[s*.135,-.015,.181],[s*.162,.012,.177],.012,.002)
-  }
-  if (id === 0) {
-    p.oval(ink,[0,.157,-.019],[.265,.166,.241],null,.01)
-    for(let i=0;i<14;i++) {
-      const a = 2*PI*i/14
-      p.tube(i%3===1?0x272541:ink,[.15*sin(a),.16,.143*cos(a)],
-        [.286*sin(a)+.064,.27+.066*sin(i*2.4),.226*cos(a)-.089],.084,.004,1,.004,7)
-    }
-    p.tube(0x26243e,[-.056,.23,0],[.089,.399,-.126],.105,.005)
-    p.band(ink,.052,.15,.249,.253,.968)
-    p.band(band,.058,.139,.255,.26,.964)
-    p.tube(0x135ddb,[.103,.267,-.099],[.183,.344,-.219],.027,.002)
-    p.tube(0x135ddb,[.018,.315,-.048],[.122,.36,-.127],.013,.003)
-    for(const s of [-1,1]) {
-      p.tube(ink,[s*.115,.216,.155],[s*.057,.04,.259],.049,.004)
-      p.tube(band,[0,.096,-.223],[s*.132,s*.08+.04,-.383],.045,.031)
-      p.tube(band,[s*.132,s*.08+.04,-.383],[s*.242,s*.062+.087,-.538],.031,.009)
-    }
-  } else if (nova) {
-    p.oval(hair,[0,.122,-.014],[.258,.197,.246],null,.009,16)
-    p.band(ink,.059,.126,.255,.258,.96)
-    p.box(main,[0,.095,.247],[.07,.035,.012],[0,0,-.16])
-    for(const s of [-1,1]) {
-      p.tube(hair,[s*.153,.186,.109],[s*.206,-.121,.156],.069,.011,1,.004)
-      for(let i=0;i<3;i++) p.oval(i===1?0xff75a5:0xc91565,
-        [s*(.056+i*.066),.21-i*.028,-.069],[.044,.12,.185],[.2,0,-s*.31])
-    }
-    p.oval(ink,[0,.257,-.195],[.115,.113,.111])
-    p.oval(main,[0,.273,-.217],[.114,.114,.11])
-  } else {
-    p.band(hair,.073,.205,.247,.25,.95,.008,18)
-    p.oval(hair,[0,.192,0],[.267,.13,.25],null,.01,14)
-    for(let i=0;i<15;i++) {
-      const a = 2*PI*i/15
-      p.oval(i%3===0?0x281d32:ink,[.208*sin(a),.221,.187*cos(a)],[.078,.081,.075],null,0,7)
-    }
-    p.oval(hair,[0,-.158,.018],[.208,.12,.17],null,.008)
-    for(const s of [-1,1]) {
-      p.tube(hair,[s*.211,.062,.053],[s*.143,-.162,.103],.028,.057)
-      p.tube(hair,[0,-.092,.211],[s*.091,-.124,.168],.012,.02)
-      p.tube(0xcf794b,[s*.244,.077,.051],[s*.237,.139,-.076],.011)
-      p.tube(0xcf794b,[s*.244,.043,.039],[s*.237,.105,-.088],.008)
-    }
-  }
-  const head = p.finish()
-  head.position.y = .864
-  head.scale.x = 1/width
-  if(nova) {
-    const braid = part(head,mat)
-    for(let i=0;i<8;i++) {
-      const r = .096 - i*.005
-      braid.oval(i%2 ? hair : 0xc31960,[i%2 ? .021 : -.021,-i*.074,-.098-i*.025],[r,r*1.12,r],null,.007,8)
-    }
-    braid.tube(main,[0,-.55,-.283],[0,-.598,-.303],.062)
-    braid.tube(hair,[0,-.598,-.303],[0,-.759,-.366],.075,.006)
-    head.braid = braid.finish()
-    head.braid.position.set(0,.274,-.25)
-  }
-  return head
-}
-
-function limbs(root, mat, id, team, side) {
-  const { skin } = styles[id], main = teams[team], accent = shade[team]
-  const sleeve = side === -1 && id === 1
-  const upper = part(root,mat), fore = part(root,mat), palm = part(root,mat)
-  // Limb meshes extend down -Y, stretching from the proximal to distal joint.
-  const biceps = id === 2 ? .104 : .085, arm = sleeve ? ink : skin
-  upper.oval(id === 0 ? ink : arm,[0,0,0],[biceps,.098,biceps],null,.008)
-  upper.band(arm,-.333,0,.071,biceps,1,.007)
-  if(id === 0) upper.band(ink,-.156,-.02,.097,.091,1,.007)
-  if(id === 2 && side===-1) upper.band(ink,-.213,-.093,.099,.109)
-  fore.oval(arm,[0,0,0],[.076,.075,.076],null,.005)
-  fore.band(arm,-.308,0,.056,.075,1,.006)
-  fore.band(side===1 ? main : ink,-.292,-.219,.066,.069,1,.004)
-  fore.band(white,-.278,-.261,.067,.067)
-  palm.oval(skin,[0,-.028,0],[.068,.1,.062],null,.007)
-  palm.oval(skin,[side*-.039,-.029,.036],[.038,.058,.034])
-  const thigh = part(root,mat), leg = part(root,mat), foot = part(root,mat)
-  const tights = id === 2 || side === -1
-  thigh.band(tights ? ink : skin,-.423,-.135,.098,.123,.98,.007)
-  thigh.oval(ink,[0,0,0],[.129,.117,.136])
-  thigh.band(ink,-.304,0,.153,.127,1.03,.008)
-  thigh.band(main,-.309,-.269,.154,.151,1.04)
-  thigh.band(white,-.25,-.238,.152,.152,1.04)
-  thigh.box(main,[side*.143,-.173,0],[.016,.224,.065],[0,0,side*.091])
-  const knee = tights ? ink : skin
-  leg.oval(knee,[0,0,0],[.097,.103,.097],null,.005)
-  leg.band(knee,-.24,0,.086,.094,.98,.007)
-  leg.band(white,-.416,-.198,.072,.092,1,.005)
-  leg.band(ink,-.241,-.223,.093,.094)
-  leg.band(main,-.269,-.253,.091,.092)
-  foot.oval(ink,[0,-.078,.065],[.127,.056,.225],null,.007,14)
-  foot.oval(white,[0,-.062,.066],[.128,.056,.227],null,0,14)
-  foot.oval(main,[0,-.023,.078],[.124,.078,.207],null,.006)
-  foot.oval(accent,[0,-.007,-.046],[.122,.12,.122])
-  foot.band(ink,.068,.118,.102,.094,1.05,.005)
-  foot.oval(ink,[0,.023,.108],[.081,.053,.098],[.65,0,0])
-  for(let i=0;i<3;i++) foot.box(white,[0,.075-i*.018,.11+i*.028],[.121,.015,.017],[.52,0,0])
-  foot.box(white,[side*.114,.006,.055],[.018,.043,.132],[.58,0,0])
-  return { side, arm:upper.finish(), fore:fore.finish(), hand:palm.finish(), grip:v(),
-           thigh:thigh.finish(), calf:leg.finish(), shoe:foot.finish() }
-}
-
-function basketball(scene, mat) {
-  const p = part(scene,mat)
-  p.oval(0xff6514,[0,0,0],[.168,.168,.168],null,.01,24)
-  for(const [x,y,z] of [[0,0,0],[PI/2,0,0],[0,PI/2,0]])
-    p.add(new T.TorusGeometry(.168,.006,5,32),black,[0,0,0],[1,1,1],[x,y,z])
-  for(const s of [-1,1]) {
-    const points = []
-    for(let i=0;i<32;i++) {
-      const a = i*PI/16, z = s*(.093+.045*cos(a*2)), r = Math.sqrt(.168**2-z*z)
-      points.push(v(r*sin(a),r*cos(a),z))
-    }
-    p.add(new T.TubeGeometry(new T.CatmullRomCurve3(points,true),32,.006,5,true),black,[0,0,0],[1,1,1])
-  }
-  const ball = p.finish()
-  const shadow = new T.Mesh(new T.CircleGeometry(.17,16),
-    new T.MeshBasicMaterial({color:ink,transparent:true,opacity:.5,depthWrite:false}))
-  shadow.rotation.x = -PI/2
-  scene.add(shadow)
-  return { ball, shadow }
-}
-
-// A pole vector selects the knee / elbow bending plane. Use equal segment
-// lengths so neither joint can flip as the endpoint comes close to the body.
-const down = v(0,-1,0), axis = v(), joint = v(), segment = v()
-function solve(first, second, start, end, pole, length) {
+function solve(first,second,start,end,pole,a,b) {
   axis.subVectors(end,start)
-  const reach = axis.length()
+  const reach=max(.001,axis.length())
   axis.normalize()
+  const along=(a*a-b*b+reach*reach)/(2*reach)
   pole.addScaledVector(axis,-pole.dot(axis)).normalize()
-  joint.lerpVectors(start,end,.5).addScaledVector(pole,Math.sqrt(max(0,length*length-.25*reach*reach)))
-  function point(bone, a, b, rest) {
-    segment.subVectors(b,a)
-    bone.position.copy(a)
-    bone.scale.y = segment.length()/rest
-    bone.quaternion.setFromUnitVectors(down,segment.normalize())
-  }
-  point(first,start,joint,length)
-  point(second,joint,end,length)
+  joint.copy(start).addScaledVector(axis,along).addScaledVector(pole,sqrt(max(0,a*a-along*along)))
+  aim(first,start,joint,a)
+  aim(second,joint,end,b)
 }
 
-function makePlayer(scene, mat, id, index) {
-  const team = index%2, style = styles[id]
-  const root = new T.Group()
-  root.scale.setScalar(style.height)
-  scene.add(root)
-  const body = jersey(root,mat,id,team)
-  const head = face(body,mat,id,team)
-  const sides = [-1,1].map(s=>limbs(root,mat,id,team,s))
-  const ballLocal = v(), ankle = v(), hip = v(), wrist = v(), shoulder = v(), pole = v()
-  let stride = index*PI*.53, run = 0, bounce = 0, hand = -1, previousAction
-  let lastTime, hipHeight, tilt, yaw, catchAge = 0
-  return function updatePlayer(state, dt, ball) {
-    const p = state.players[index]
-    const { x,z,y,action,actionTime:remain } = p
-    const t = state.t
-    const reset = lastTime == null || t < lastTime || t-lastTime>.35
-    if (reset) {
-      yaw = p.yaw
-      hand = -1
-      run = 0
-      previousAction = null
+function shadowTexture() {
+  const pixels=new Uint8Array(64*64*4)
+  for(let y=0;y<64;y++) for(let x=0;x<64;x++) {
+    const d=((x-31.5)**2+(y-31.5)**2)/1024
+    pixels[4*(y*64+x)+3]=255*clamp(1-d)**2.65
+  }
+  const texture=new T.DataTexture(pixels,64,64)
+  texture.minFilter=texture.magFilter=T.LinearFilter
+  texture.needsUpdate=true
+  return texture
+}
+function shadow(scene,map,width,depth) {
+  const plane=new T.Mesh(new T.PlaneGeometry(width,depth),
+    new T.MeshBasicMaterial({map,transparent:true,depthWrite:false}))
+  plane.rotation.order='YXZ'
+  plane.rotation.x=-PI/2
+  scene.add(plane)
+  return plane
+}
+
+function animateAthlete(actor,index,scene,shadowMap) {
+  const {root,style,pelvis,body,head,sides}=actor
+  const scale=style.height
+  for(const limb of sides) {
+    limb.shadow=shadow(scene,shadowMap,.34,.63)
+    limb.plant=vec()
+    limb.grip=vec()
+    limb.orientation=new T.Quaternion()
+  }
+  const ankle=vec(), hip=vec(), pole=vec(), shoulder=vec(), wrist=vec(), localBall=vec()
+  const normal=vec(), fingers=vec(), handX=vec(), basis=new T.Matrix4(), gripQ=new T.Quaternion()
+  const tmp=vec(), pocket=vec()
+  let stride=index*.137, bounce=0, dribbleHand=-1, previousAction, yaw, run=0
+  let lean=0, tilt=0, chest=0, height=.9, lastTime, lastX, lastZ, catchAge=0
+  let lagX=0, lagZ=0, brace=0, hairLag=0, hairSwing=0, wasAirborne=false, landing=0
+
+  return function pose(state,dt,ball) {
+    const p=state.players[index], b=state.ball
+    const {x,y,z,action,actionTime:remain}=p
+    const t=state.t, has=b.owner===index, defense=index%2!==state.offense
+    const reset=lastTime==null || t<lastTime || t-lastTime>.32 || Math.hypot(x-lastX,z-lastZ)>1.6
+    const dash=action==='dash', charge=action==='charge'
+    const shot=action==='shoot', dunk=action==='dunk', block=action==='block'
+    const board=action==='rebound', jump=shot||dunk||block||board
+    const pass=b.kind==='pass' && b.passer===index
+    const receive=b.kind==='pass' && b.target===index
+    const target=pass ? state.players[b.target] : null
+    const heading=target ? atan2(target.x-x,target.z-z) : p.yaw
+    const speed=Math.hypot(p.vx,p.vz)
+    const drive=clamp(speed/4.1)
+    if(reset) {
+      yaw=heading
+      run=drive
+      lagX=p.vx
+      lagZ=p.vz
+      dribbleHand=-1
+      catchAge=has?1:0
+      previousAction=null
+      landing=0
+      hairSwing=hairLag=brace=0
     }
-    lastTime = t
-    const hasBall = state.ball.owner === index
-    const passing = state.ball.kind === 'pass' && state.event?.type === 'pass' && state.event.player === index
-    const next = passing ? state.players[state.ball.target] : null
-    const heading = next ? Math.atan2(next.x-x,next.z-z) : p.yaw
-    const turn = heading - yaw
-    const turnSpeed = action === 'run' || action === 'idle' ? 19 : 39
-    yaw += Math.atan2(sin(turn),cos(turn)) * (1-Math.exp(-turnSpeed*dt))
-    const caught = hasBall && !reset && catchAge === 0
-    catchAge = hasBall ? (reset ? 1 : catchAge + dt) : 0
-    if (caught) bounce = .5
-    const defense = team !== state.offense
-    const speed = Math.hypot(p.vx,p.vz)
-    const forward = speed > .01 ? (p.vx*sin(yaw) + p.vz*cos(yaw))/speed : 1
-    const lateral = speed > .01 ? (p.vx*cos(yaw) - p.vz*sin(yaw))/speed : 0
-    const charge = action === 'charge'
-    const shoot = action === 'shoot'
-    const dunk = action === 'dunk'
-    const jumping = shoot || dunk || action === 'block' || action === 'rebound'
-    const dash = action === 'dash'
-    const steal = action === 'steal' ? sin(PI*clamp(remain/.42)**2) : 0
-    const stagger = action === 'stun' ? sin(PI*clamp(remain/.38)) : 0
-    const land = jumping ? ease(remain/.18) : 0
-    const crossover = dash ? ease(1-remain/.27) : 0
-    const reach = dunk ? ease((.67-remain)/.29) : 0
-    const gather = charge ? ease(p.charge/.4) : (shoot || dunk ? 1 : 0)
-    if (dash && previousAction !== action && hasBall) hand *= -1
-    previousAction = action
-    const holding = hasBall && !charge && !jumping
-    const runGoal = jumping || charge ? 0 : clamp(speed/4.2)
-    run += (runGoal-run)*(1-Math.exp(-dt*16))
-    stride += (7 + 1.42*min(6,speed))*dt
-    bounce += dt*(1.98 + run*.63)
-    const dribble = dash ? Math.abs(cos(PI*crossover)) : 1 - (2*(bounce%1)-1)**2
-    const step = sin(stride)*run
-    const leanGoal = .11 + .205*run + .22*steal + (dash ? .21 : 0)
-       + (defense ? .081 : 0) - .18*gather - .4*stagger - .115*land
-    const heightGoal = .829 - (defense ? .084 : 0) - .07*run + .043*run*cos(2*stride)
-      + .016*sin(4.1*t+index) - .12*steal - (charge ? .158 : 0) - (dash ? .094 : 0) + .123*land
-    const smoothing = reset ? 1 : 1-Math.exp(-dt*26)
-    tilt = reset ? leanGoal : tilt + (leanGoal-tilt)*smoothing
-    hipHeight = reset ? heightGoal : hipHeight+(heightGoal-hipHeight)*smoothing
-    const lean = tilt, height = hipHeight
+    lastTime=t; lastX=x; lastZ=z
+    if(has && !catchAge) bounce=.5
+    catchAge=has?catchAge+dt:0
+    if(has && dash && previousAction!==action) dribbleHand*=-1
+    if(!jump && wasAirborne && !reset) landing=.18
+    wasAirborne=jump
+    landing=max(0,landing-dt)
+    const adjust=reset?1:1-exp(-dt*25)
+    const yawDelta=turn(heading-yaw)
+    yaw+=yawDelta*(1-exp(-dt*(shot||dunk||pass?44:dash||charge?27:15)))
     root.position.set(x,y,z)
-    root.rotation.y = yaw
-    body.position.set(-lateral*run*.058,height,0)
-    body.rotation.set(lean,-step*.225*forward + (holding ? .129*hand : 0),.048*step-lateral*run*.118)
-    head.rotation.set(-lean*.86-.21*gather-.09*land,-body.rotation.y*.7,-body.rotation.z*.48)
-    if(head.braid) head.braid.rotation.set(run*.58+.12*sin(stride*2)+land*.24,0,step*.31)
+    root.rotation.y=yaw
+    const sx=sin(yaw),cz=cos(yaw)
+    const forward=speed>.01?(sx*p.vx+cz*p.vz)/speed:1
+    const lateral=speed>.01?(cz*p.vx-sx*p.vz)/speed:0
+    lagX=damp(lagX,p.vx,9,dt)
+    lagZ=damp(lagZ,p.vz,9,dt)
+    const accel=clamp(((p.vx-lagX)*sx+(p.vz-lagZ)*cz)/5,-1,1)
+    const bank=clamp(((p.vx-lagX)*cz-(p.vz-lagZ)*sx)/5,-1,1)
 
-    // Raise the ball from the hip to the shooting pocket, then to the
-    // release coordinates shared with the simulation.
-    if (shoot || dunk || charge) {
-      const lift = shoot ? ease((.56-remain)/.16) : reach
-      ballLocal.set(hand*.25*(1-gather),1.02+.68*gather,.45)
-      const release = dunk ? (3.25-.92) / style.height : 2.06/style.height
-      ballLocal.y += lift*(release-ballLocal.y)
-      ballLocal.z += lift*((dunk ? .55 : .49)/style.height-.45)
-    } else if(hasBall && jumping) {
-      ballLocal.set(0,1.23+.86*land,.383)
-    } else {
-      const side = dash ? hand*(2*crossover-1) : hand
-      ballLocal.set(side*.506,.177/style.height+dribble*(.768-.104*run),.32+run*.175)
-      if(hasBall && catchAge<.18) ballLocal.lerp(pole.set(0,1.3,.41),1-ease(catchAge/.18))
+    // Brace through shoulder contact and turn the ball away from pressure.
+    let pressure=0
+    for(const q of state.players) {
+      if(p===q) continue
+      const dx=q.x-x, dz=q.z-z
+      pressure+=clamp((1.12-Math.hypot(dx,dz))/.39)*clamp((dx*cz-dz*sx)*2,-1,1)
     }
-    if(hasBall) {
-      const localX = ballLocal.x*style.height, localZ = ballLocal.z*style.height
-      ball.position.set(x+localX*cos(yaw)+localZ*sin(yaw),
-        y+ballLocal.y*style.height, z+localZ*cos(yaw)-localX*sin(yaw))
+    brace=damp(brace,clamp(pressure,-1,1),14,dt)
+    const steal=action==='steal'?sin(PI*clamp(remain/.42)**2):0
+    const stunned=action==='stun'?sin(PI*clamp(remain/.38)):0
+    const dip=charge?sin(PI*clamp(p.charge/.58)):0
+    const air=jump?smooth(remain/.165):0
+    const cross=dash?smooth(1-remain/.27):0
+    const stretch=dunk?smooth((.69-remain)/.32):0
+    const gather=charge?smooth((p.charge-.06)/.37):(shot||dunk?1:0)
+    const dribbling=has && !charge && !jump
+    run=damp(run,jump||charge?0:drive,19,dt)
+    const cadence=1.44+min(speed,7)*.153
+    stride=(stride+dt*cadence)%1
+    if(catchAge>=.127) bounce=(bounce+dt*(1.98+run*.63))%1
+    const dribble=dash?abs(cos(PI*cross)):1-(2*bounce-1)**2
+    const phase=2*PI*stride
+    const guard=defense && !jump ? 1-.62*run : 0
+    const sway=sin(phase)*run
+    const shift=.017*sin(3.7*t+index)
+    const guardShift=sin(2.47*t+index*1.48)*guard
+    const impact=sin(PI*landing/.18)
+    const neutral=.929-.114*guard-.074*run-.09*steal-.07*impact-.034*abs(brace)
+    const loaded=neutral-.087*dip-.045*(charge?1:0)-.064*(dash?1:0)
+    const stance=loaded+.017*run*cos(2*phase)+.58*shift
+    height=mix(height,mix(stance,.975,air),adjust)
+    const forwardLean=.145+.165*run*forward+.16*accel+.21*steal+.111*guard+.055*impact
+    const windup=forwardLean+.221*(dash?1:0)+.118*dip-.36*stunned-.152*gather
+    lean=mix(lean,mix(windup,dunk ? .135 : shot?-.049:.04,air),adjust)
+    tilt=mix(tilt,-.13*bank-.118*run*lateral+.083*brace+.036*sway,adjust)
+    chest=mix(chest,.18*sway*forward+.14*brace+(dribbling ? .14*dribbleHand : 0)-.32*steal,adjust)
+    pelvis.position.set(-.032*sway-.043*brace+.026*guardShift,height,0)
+    pelvis.rotation.set(.066,-.083*sway*forward,.021*sway)
+    body.position.copy(pelvis.position)
+    body.rotation.set(lean,chest,tilt,'YXZ')
+    const look=has||shot||dunk ? atan2(-x,1.575-z) : atan2(b.x-x,b.z-z)
+    const lookY=clamp(turn(look-yaw),-.51,.51)
+    const eyeLift=has ? -.097 : clamp((1.22-b.y)*.118,-.48,.127)
+    head.rotation.set(-lean*.82+eyeLift-.152*gather,-chest*.7+lookY,-tilt*.71)
+    const blink=(t+.731*index)%3.84
+    head.eyes.scale.y=1-.94*clamp(1-abs(blink-.079)/.061)
+    if(head.braid) {
+      hairLag=damp(hairLag,.61*run+.29*air+.21*accel+.12*sin(phase*2)*run,10,dt)
+      hairSwing=damp(hairSwing,clamp(.4*yawDelta+.231*sway-.39*bank,-.7,.7),8,dt)
+      head.braid.rotation.set(hairLag+.038*sin(4*t),0,hairSwing)
     }
-    for(const limb of sides) {
-      const { side:s, arm, fore, hand:palm, thigh, calf, shoe } = limb
-      const swing = step*s
-      const lifted = max(0,s*cos(stride))*run
-      const spread = (defense ? .363 : .255)-.108*run
-      hip.set(s*.119*style.width,height,0)
-      ankle.set(s*spread + swing*.26*lateral,.134 + lifted*.245,
-        .095*s*(1-run) + .393*swing*forward-.133*lifted)
-      if (jumping) {
-        ankle.x = s*(.238-land*.072)
-        ankle.y = .134+land*(dunk && s===1 ? .328 : .088)
-        ankle.z = land*((dunk ? .296 : .08)*s-.178)
+
+    // The release coordinates match sim.js in metres, regardless of height.
+    const r=radius/scale
+    if(shot || dunk || charge) {
+      const transition=action!==previousAction
+      if(reset)pocket.set(0,0,0)
+      else if(transition)pocket.copy(localBall)
+      const lift=shot?smooth((.56-remain)/.16):stretch
+      const release=(dunk?3.25-.92:2.06)/scale
+      localBall.set(mix(dribbleHand*.146,-.076,gather)*(1-lift),
+        mix(1.075-.125*dip,1.704,gather),.438)
+      localBall.y=mix(localBall.y,release,lift)
+      localBall.z=mix(localBall.z,(dunk ? .55 : .49)/scale,lift)
+      // Preserve the bounce into the pickup, including a quick tap from
+      // below the knee. A replay beginning mid-shot has no prior pocket.
+      if(pocket.y>0 && !reset) {
+        const gatherTime=charge ? p.charge : (dunk ? .7 : .56)-remain
+        localBall.lerp(pocket,1-smooth(gatherTime/.083))
       }
-      if(steal) ankle.z += s*steal*.29
-      solve(thigh,calf,hip,ankle,pole.set(.31*s,0,1),.42)
-      shoe.position.copy(ankle)
-      shoe.rotation.set(lifted*.72+land*.44,s*.164+lateral*.49*run,0)
+    } else if(has && jump) {
+      localBall.set(0,1.31+.685*air,.387)
+    } else {
+      const side=dash?dribbleHand*(2*cross-1):dribbleHand
+      const peak=.97-.154*run-.075*abs(brace)
+      localBall.set(side*(.445+.073*abs(brace)),r+dribble*(peak-r),.304+run*.189)
+      if(has && catchAge<.127) localBall.lerp(tmp.set(0,1.29,.389),1-smooth(catchAge/.127))
+    }
+    if(has) {
+      ball.position.set(x+scale*(localBall.x*cz+localBall.z*sx),y+scale*localBall.y,
+        z+scale*(localBall.z*cz-localBall.x*sx))
+    }
 
-      // Guard stance, running arm swing and a raised hand for a pass call.
-      shoulder.set(s*.248*style.width,.538,0).applyQuaternion(body.quaternion).add(body.position)
-      wrist.set(s*(defense ? .746 : .401),height+(defense ? .389 : .058),.242)
-      wrist.lerp(pole.set(s*.346,height+.207-.235*swing*forward,.194-.348*swing*forward),run)
-      let bend = 0
-      if (shoot || charge || dunk) {
-        if (dunk && s===1) {
-          wrist.set(.731,height+.34,-.121)
-        } else {
-          wrist.copy(ballLocal)
-          wrist.x += s*(dunk ? .064 : .152)
-          wrist.y -= s===-1 ? .121 : .047
-          wrist.z -= .053
-          if(shoot && !hasBall) {
-            bend = ease((.4-remain)/.11)
-            wrist.z += .094*bend
-            wrist.y += .09*bend
-            if(s===1) wrist.x += .245*bend
-          }
-          if (jumping) wrist.lerp(pole.set(s*.464,1.058,.31),1-land)
+    for(const l of sides) {
+      const {s,upper,fore,hand,thigh,calf,shoe}=l
+      const foot=(stride+(s>0 ? .5 : 0))%1
+      const stanceEnd=.49-.162*run
+      const swing=clamp((foot-stanceEnd)/(1-stanceEnd))
+      const lift=sin(PI*swing)**1.55*run
+      const excursion=min(.411,speed*stanceEnd/(cadence*2*scale))
+      const legMove=foot<stanceEnd?1-2*foot/stanceEnd:2*smooth(swing)-1-.31*sin(2*PI*swing)
+      // Side shuffles have a wider base and shorter steps than a sprint.
+      // Keep a gap even when a defender suddenly changes direction.
+      const spread=mix(.234+.113*guard,.109+.187*abs(lateral),run)
+      const shuffle=clamp(lateral*excursion,-.192,.192)
+      const roll=jump ? .359*air : lift*(.57+.47*cos(PI*swing))
+      hip.set(s*.092*style.build,0,0).applyQuaternion(pelvis.quaternion).add(pelvis.position)
+      ankle.set(s*spread+shuffle*legMove, .102+.235*lift,
+        .088*s*(1-run)+excursion*legMove*forward-.073*lift+.289*s*steal)
+      if(jump) {
+        ankle.x=s*(.211-.068*air)
+        ankle.y=.102+air*(dunk&&s===1 ? .354 : .056)
+        ankle.z=air*((dunk ? .314 : .067)*s-(dunk ? .18 : .076))
+      }
+      // The raised toe and heel follow the shoe's local pitch. Clear the
+      // hardwood, including the frame before the jump starts to rise.
+      ankle.y=max(ankle.y,.102*cos(roll)+.186*sin(roll)-y/scale)
+      // Lock a planted foot in world space until toe-off. Release the lock
+      // during a pivot, snap, or collision that would overextend the ankle.
+      const contact=!jump && !dash && foot<stanceEnd && run>.47
+      if(contact && l.planted && !reset) {
+        const dx=(l.plant.x-x)/scale, dz=(l.plant.z-z)/scale
+        const px=dx*cz-dz*sx, pz=dz*cz+dx*sx
+        if(Math.hypot(px-ankle.x,pz-ankle.z)<.21) {
+          ankle.x=px; ankle.z=pz
         }
-      } else if(holding) {
-        if(s*ballLocal.x>=0) {
-          wrist.copy(ballLocal)
-          wrist.y = .686+dribble*(.458-.103*run)
-          wrist.z -= .037
-        } else wrist.set(s*.558,height+.36,.445)
-        if(catchAge<.18) wrist.lerp(pole.set(.167*s,1.3,.39),1-ease(catchAge/.18))
-      } else if(hasBall && jumping) {
-        wrist.set(s*.15,ballLocal.y-.03,.34)
-      } else if(passing) {
-        const extend = ease(state.ball.age/.07)
-        wrist.set(s*.188,1.31,.4+.327*extend)
-      } else if (jumping) {
-        const contest = s===-1 || action === 'rebound'
-        wrist.lerp(pole.set(s*(contest ? .225 : .6),contest ? 2.105 : 1.833,.325),land)
+      }
+      ankle.x=s*max(.09,s*ankle.x)
+      l.plant.set(x+scale*(ankle.x*cz+ankle.z*sx),0,z+scale*(ankle.z*cz-ankle.x*sx))
+      l.planted=contact
+      const extension=ankle.distanceTo(hip)
+      if(extension>.918) {
+        const dy=hip.y-ankle.y
+        const shorten=sqrt(max(0,.918**2-dy*dy)/max(.001,extension**2-dy*dy))
+        ankle.x=mix(hip.x,ankle.x,shorten)
+        ankle.z=mix(hip.z,ankle.z,shorten)
+      }
+      solve(thigh,calf,hip,ankle,pole.set(.248*s+.205*lateral*run,0,1),.46,.444)
+      shoe.position.copy(ankle)
+      const footYaw=s*(.133+.138*guard)+lateral*.43*run
+      shoe.rotation.set(roll,footYaw,0,'YXZ')
+      const shadowYaw=yaw+footYaw
+      l.shadow.position.set(x+scale*(ankle.x*cz+ankle.z*sx+.066*sin(shadowYaw)),.016,
+        z+scale*(ankle.z*cz-ankle.x*sx+.066*cos(shadowYaw)))
+      l.shadow.rotation.y=shadowYaw
+      l.shadow.material.opacity=.73*exp(-12*(y+max(0,ankle.y-.102)))
+
+      // Each hand targets the surface with its palm, then the elbow is
+      // solved behind it. Finger direction remains independent of the elbow.
+      shoulder.set(s*.202*style.build,.538+.034*air,0)
+        .applyQuaternion(body.quaternion).add(body.position)
+      if(dunk && s===-1) shoulder.addScaledVector(tmp.set(.032,.043,.038),stretch*air)
+      const armCycle=legMove*forward
+      const lead=s*guardShift
+      wrist.set(s*(.333+.341*guard-.058*lead),height+.049+.231*guard+shift*s+.146*lead,
+        .204+.116*guard+.125*lead)
+      const shuffleArm=abs(lateral)*guard
+      wrist.lerp(tmp.set(s*(.291+shuffleArm*.551),height+.287-.219*armCycle,
+        .148-.374*armCycle+.292*shuffleArm),run)
+      pole.set(s*.53,-.721,-.86)
+      let oriented=false
+      if(charge && localBall.y<.93) {
+        if(s===dribbleHand) {
+          wrist.copy(localBall)
+          wrist.y=max(localBall.y+r+.04,.818)
+          wrist.z-=.085
+          normal.set(-.166*s,-1,.159)
+          fingers.set(.139*s,-.073,1)
+          oriented=true
+        }
+      } else if(charge || shot || dunk || (has && jump)) {
+        if(dunk && s===1) {
+          wrist.set(.63,height+.255,-.19)
+        } else {
+          oriented=true
+          const follow=shot?smooth((.4-remain)/.127):0
+          if(s===-1 && !board) {
+            normal.set(.18, .56+.41*gather,.84-.36*gather).normalize()
+            fingers.set(0,.83-.39*follow,.49+.49*follow)
+            if(dunk) {
+              normal.set(.39,.78,.51).normalize()
+              fingers.set(.054,1,.212)
+            }
+          } else {
+            normal.set(-s,.138,.145).normalize()
+            fingers.set(0,.69,.71)
+          }
+          const contact=dunk ? -.036 : .029
+          wrist.copy(localBall).addScaledVector(normal,-r-contact).addScaledVector(fingers,-.077)
+          if(follow) {
+            wrist.lerp(tmp.set(s<0?-.147:.459,s<0?2.082:1.76,.399),follow)
+            normal.set(.08,1,0).normalize()
+            fingers.set(0,-.61,1)
+          }
+          if(dunk && !has) {
+            const slam=smooth((.33-remain)/.152)
+            wrist.lerp(tmp.set(-.084,2.094,.477),slam)
+            fingers.set(.163,-slam,.938)
+          }
+          if(jump && !has) wrist.lerp(tmp.set(.438*s,1.056,.274),1-air)
+          pole.set(s*.311,-1,.51)
+        }
+      } else if(dribbling) {
+        if(catchAge<.127) {
+          const primary=s===dribbleHand
+          const tuck=smooth(catchAge/.127)
+          normal.set(-s,.08,.217)
+          if(primary) normal.lerp(tmp.set(-.166*s,-1,.159),tuck)
+          normal.normalize()
+          fingers.set(0,.27-.34*tuck,1)
+          wrist.copy(localBall).addScaledVector(normal,-r-.036).addScaledVector(fingers,-.083)
+          if(!primary) wrist.lerp(tmp.set(s*.498,height+.34,.419),tuck)
+          oriented=true
+        } else if(s*localBall.x>=0) {
+          wrist.copy(localBall)
+          wrist.y=max(localBall.y+r+.039,.726+.281*dribble-.115*run)
+          wrist.z-=.085
+          normal.set(-.166*s,-1,.159)
+          fingers.set(.139*s,-.073,1)
+          oriented=true
+        } else {
+          wrist.set(s*(.498-.072*abs(brace)),height+.296+.044*dribble,.419)
+          fingers.set(.73*s,-.36,.51)
+          normal.set(-s*.54,.06,.74)
+          oriented=true
+        }
+      } else if(pass || receive) {
+        wrist.set(s*.166,pass?1.297:1.35,pass ? .37+.271*smooth(b.age/.074) : .557)
+        normal.set(-s*.6,.04,.88)
+        fingers.set(s*.33,.714,.45)
+        oriented=true
+      } else if(jump) {
+        const contests=s===-1 || board
+        wrist.lerp(tmp.set(s*(contests ? .274 : .658),contests?2.115:1.803,.359),air)
+        normal.set(-s*.26,.133,1); fingers.set(0,1,.157)
+        oriented=true
       } else if(steal && s===1) {
-        wrist.lerp(pole.set(-.056,1.023,.902),steal)
+        wrist.lerp(tmp.set(-.083,1.014,.849),steal)
       } else if(p.callTime>0 && s===1) {
-        wrist.set(.427+.128*sin(t*22),2.008,.116)
-      } else if (state.ball.target===index && state.ball.kind==='pass') {
-        wrist.set(.193*s,1.264,.543)
+        wrist.set(.402+.126*sin(t*21),1.985,.114)
+      } else if(defense && run<.7) {
+        normal.set(-s*.611,.156,.745); fingers.set(.814*s,.17+.424*lead,.31)
+        oriented=true
+      } else if(run<.63 && !stunned && !steal) {
+        normal.set(-s,.12,.24); fingers.set(.16*s,-1,.3)
+        oriented=true
       }
-      if(stagger) wrist.lerp(pole.set(s*.741,1.3,-.343),stagger)
-      limb.grip.lerp(wrist,jumping || hasBall ? 1 : smoothing)
-      wrist.copy(limb.grip)
-      pole.set(s*.403,-.691,(charge||shoot||dunk) ? .175 : -.873)
-      solve(arm,fore,shoulder,wrist,pole,.323)
-      palm.position.copy(wrist)
-      palm.quaternion.copy(fore.quaternion)
-      if(bend) palm.rotation.set(-.75,0,0)
+      if(stunned)wrist.lerp(tmp.set(.642*s,1.283,-.324),stunned)
+      l.grip.lerp(wrist,jump||has||reset?1:adjust)
+      wrist.copy(l.grip)
+      const reach=wrist.distanceTo(shoulder)
+      const followShoulder=has && jump ? min(.039,max(0,reach-.649)) : 0
+      if(followShoulder)shoulder.lerp(wrist,followShoulder/reach)
+      if(reach-followShoulder>.668) wrist.lerp(shoulder,1-.668/(reach-followShoulder))
+      solve(upper,fore,shoulder,wrist,pole,.33,.303)
+      hand.position.copy(wrist)
+      if(oriented) {
+        // Preserve the shooting follow-through by rotating the palm down.
+        if(shot && !has && s===-1) {
+          fingers.normalize()
+          normal.set(0,-fingers.z,fingers.y)
+        }
+        normal.normalize()
+        fingers.addScaledVector(normal,-normal.dot(fingers)).normalize().negate()
+        handX.crossVectors(fingers,normal).normalize()
+        gripQ.setFromRotationMatrix(basis.makeBasis(handX,fingers,normal))
+      } else gripQ.copy(fore.quaternion)
+      l.orientation.slerp(gripQ,reset||has?1:1-exp(-dt*27))
+      hand.quaternion.copy(l.orientation)
     }
+    previousAction=action
   }
 }
 
-// Batch dash marks and the ball's curved wake into one transparent pass.
-// Sample the shot in simulation time to keep the trail length independent
-// of the display refresh rate and network update frequency.
-function speedLines(scene, playerCount) {
-  const segments = 12
-  const capacity = (playerCount * 4 + 2 * segments) * 6 * 3
-  const position = new T.BufferAttribute(new Float32Array(capacity), 3)
-  const color = new T.BufferAttribute(new Float32Array(capacity), 3)
-  const geometry = new T.BufferGeometry()
-  geometry.setAttribute('position', position)
-  geometry.setAttribute('color', color)
-  const mesh = new T.Mesh(geometry, new T.MeshBasicMaterial({
-    side: T.DoubleSide, transparent: true, opacity: .77, depthWrite: false, vertexColors: true
-  }))
-  mesh.material.forceSinglePass = true
-  mesh.frustumCulled = false
-  scene.add(mesh)
-  const palette = [...teams, white].map(c => new T.Color(c))
-  const history = Array.from({length:segments + 1}, () => v())
-  const a = v(), b = v(), dir = v(), normal = v()
-  const view = v(0,.55,.84)
-  const sample = v(), interval = 1/60
-  let last, size = 0, cursor
-
-  function point(p, h, c) {
-    position.setXYZ(cursor, p.x+normal.x*h, p.y+normal.y*h, p.z+normal.z*h)
-    color.setXYZ(cursor++, c.r,c.g,c.b)
-  }
-  function strip(a, b, w1, w2, c) {
-    dir.subVectors(a,b)
-    normal.crossVectors(dir,view).normalize()
-    point(a,w1,c)
-    point(a,-w1,c)
-    point(b,w2,c)
-    point(a,-w1,c)
-    point(b,-w2,c)
-    point(b,w2,c)
-  }
-  return (state, ball) => {
-    cursor = 0
-    for (let i=0; i<playerCount; i++) {
-      const p = state.players[i]
-      if(p.action !== 'dash') continue
-      const distance = 1.65 * sin(PI*clamp(p.actionTime/.27))
-      const dx = sin(p.yaw), dz = cos(p.yaw)
-      for(let j=0; j<4; j++) {
-        const side = (j%2 ? -1 : 1)*.312
-        const length = distance*(1-.155*j)
-        a.set(p.x + side*dz,.41+j*.249,p.z - side*dx)
-        b.set(a.x-dx*length,a.y+.095*length,a.z-dz*length)
-        strip(a,b,.037*distance,.001,palette[j===2 ? 2 : i%2])
+export function createPlayers(scene,characters) {
+  const mat=materials(), shadowMap=shadowTexture()
+  const ball=buildBall(scene,mat), ballShadow=shadow(scene,shadowMap,.51,.51)
+  const rigs=characters.map((id,index)=>buildAthlete(scene,mat,id,index))
+  const poses=rigs.map((actor,i)=>animateAthlete(actor,i,scene,shadowMap))
+  let spin=0
+  function update(state,dt=1/60) {
+    const delta=clamp(dt,0,.08), b=state.ball
+    if(b.owner<0)ball.position.set(b.x,max(radius,b.y),b.z)
+    for(const pose of poses)pose(state,delta,ball)
+    // Pass simulation connects player centres. Start and end at their hands
+    // while preserving the trajectory and timing between those contacts.
+    if(b.kind==='pass') {
+      const q=state.players[b.target]
+      const dx=q.x-b.startX, dz=q.z-b.startZ
+      const length=Math.hypot(dx,dz)
+      if(length>.001) {
+        const reach=min(.48,length*.3)
+        const from=smooth(1-b.age/.09)
+        const to=smooth(1-(b.duration-b.age)/.09)
+        const offset=(from-to)*reach/length
+        ball.position.x+=offset*dx
+        ball.position.z+=offset*dz
       }
     }
-    const shot = state.ball
-    if(shot.kind !== 'shot' || !state.players[shot.shooter] || shot.dunk) {
-      size = 0
-    } else {
-      if(!size || state.t<last || state.t-last>.095) {
-        size = 1
-        sample.copy(ball.position)
-        last = state.t
-      }
-      while(state.t-last >= interval) {
-        size = min(size+1,segments+1)
-        for(let i=size-1; i>1; i--) history[i].copy(history[i-1])
-        history[1].copy(sample)
-        sample.lerp(ball.position,interval/(state.t-last))
-        last += interval
-      }
-      history[0].copy(ball.position)
-      for(let i=1; i<size; i++) {
-        const start = .128*(1-(i-1)/size)
-        const end = .128*(1-i/size)
-        strip(history[i-1],history[i],start,end,palette[shot.shooter%2])
-        strip(history[i-1],history[i],start*.35,end*.35,palette[2])
-      }
-    }
-    mesh.visible = cursor>0
-    geometry.setDrawRange(0,cursor)
-    if(cursor) position.needsUpdate = color.needsUpdate = true
+    spin+=delta*(b.owner<0 ? 10.1 : b.kind==='held' ? 1.6 : 0)
+    ball.rotation.set(spin,.33,spin*.231)
+    ballShadow.position.set(ball.position.x,.018,ball.position.z)
+    ballShadow.scale.setScalar(1+ball.position.y*.32)
+    ballShadow.material.opacity=.64/(1+ball.position.y*.91)
   }
-}
-
-export function createPlayers(scene, characters) {
-  const gradientMap = new T.DataTexture(new Uint8Array([8,8,20,20,128,128,244,255]),8,1,T.RedFormat)
-  gradientMap.magFilter = gradientMap.minFilter = T.NearestFilter
-  gradientMap.needsUpdate = true
-  const mat = new T.MeshToonMaterial({gradientMap,vertexColors:true})
-  const { ball, shadow } = basketball(scene,mat)
-  const actors = characters.map((id,index)=>makePlayer(scene,mat,id,index))
-  const trails = speedLines(scene,characters.length)
-  return function update(state,dt=1/60) {
-    const delta = Math.min(.08,dt)
-    const b = state.ball
-    if(b.owner<0) ball.position.set(b.x,b.y,b.z)
-    for (const actor of actors) actor(state,delta,ball)
-    trails(state,ball)
-    ball.rotation.set(state.t*(b.owner<0?8:2),.37,state.t*2.8)
-    shadow.position.set(ball.position.x,.026,ball.position.z)
-    shadow.scale.setScalar(1+ball.position.y*.22)
-    shadow.material.opacity = .53/(1+ball.position.y*.39)
-  }
+  update.roots=rigs.map(actor=>actor.root)
+  update.ball=ball
+  return update
 }
